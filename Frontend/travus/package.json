@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "test:accessibility": "node --test tests/accessibility.test.js",
+    "test:camera": "node --test tests/cameraImage.test.js",
     "validate:accessibility": "node tests/render-accessibility.mjs",
     "preview": "vite preview",
     "lint": "eslint . --fix --cache",
