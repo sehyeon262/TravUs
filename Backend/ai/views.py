@@ -7,6 +7,7 @@ import base64
 from tempfile import NamedTemporaryFile
 import os
 import mimetypes
+from .image_upload import ImageUploadError, validated_image
 
 GMS_BASE_URL = os.getenv('GMS_BASE_URL', 'https://gms.ssafy.io/gmsapi/api.openai.com/v1')
 GMS_KEY = os.getenv('GMS_KEY')
@@ -36,13 +37,12 @@ def handle_ai_error(exc, fallback_message):
 @permission_classes([AllowAny])
 @authentication_classes([])
 def analyze_image(request):
-    image = request.FILES.get('image')
-    if not image:
-        return Response({"error": "image is required."}, status=400)
+    try:
+        image_bytes, content_type = validated_image(request.FILES.get('image'))
+    except ImageUploadError as exc:
+        return Response({"error": str(exc)}, status=exc.status_code)
 
-    image_bytes = image.read()
-    image_base64 = base64.b64encode(image_bytes).decode()
-    content_type = image.content_type or 'image/png'
+    image_base64 = base64.b64encode(image_bytes).decode("ascii")
     data_url = f"data:{content_type};base64,{image_base64}"
 
     try:
