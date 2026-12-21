@@ -26,11 +26,11 @@
             카메라를 켜고 여행지를 비추면 즉시 분석하고 정보를 알려줘요!
           </p>
           <div class="hero-actions">
-            <button class="primary-btn" @click="startCamera" @focus="handleFocus">카메라 켜기</button>
-            <label class="ghost-btn" for="imageUpload" @focus="handleFocus">사진 업로드</label>
-            <input id="imageUpload" type="file" accept="image/*" class="sr-only" @change="handleFileUpload" />
+            <button class="primary-btn" :disabled="cameraStarting || isStreaming" @click="startCamera" @focus="handleFocus">카메라 켜기</button>
+            <label class="ghost-btn" for="imageUpload" :aria-disabled="analysisLoading" @focus="handleFocus">사진 업로드</label>
+            <input id="imageUpload" type="file" accept="image/*" class="sr-only" :disabled="analysisLoading" @change="handleFileUpload" />
           </div>
-          <p class="status" :class="{ error: errorMessage }">
+          <p class="status" role="status" :class="{ error: errorMessage }">
             {{ errorMessage || statusMessage }}
           </p>
         </div>
@@ -45,7 +45,7 @@
             <video ref="videoRef" autoplay playsinline muted class="video-feed"></video>
             <div v-if="!isStreaming" class="video-placeholder">
               <p>카메라를 켜면 여기에 실시간 영상이 표시됩니다.</p>
-              <button class="primary-btn" @click="startCamera" @focus="handleFocus">카메라 시작</button>
+              <button class="primary-btn" :disabled="cameraStarting" @click="startCamera" @focus="handleFocus">카메라 시작</button>
             </div>
           </div>
 
@@ -118,8 +118,6 @@
 
     <!-- Footer -->
     <FooterSection @focus="handleFocus" />
-
-    <canvas ref="canvasRef" class="sr-only"></canvas>
   </div>
 </template>
 
@@ -129,14 +127,17 @@ import NavigationBar from '@/components/common/NavigationBar.vue'
 import FooterSection from '@/components/common/FooterSection.vue'
 import { useTTS } from '@/composables/useTTS'
 import api from '@/services/api'
+import { prepareFrame, preparePhoto } from '@/utils/cameraImage'
 
 const { isTTSEnabled, speak, toggleTTS: ttsToggle } = useTTS()
 const baseFontSize = ref(16)
 
 const videoRef = ref(null)
-const canvasRef = ref(null)
+let disposed = false
 const stream = ref(null)
 const isStreaming = ref(false)
+const cameraStarting = ref(false)
+let cameraRequest = 0
 
 const capturedImage = ref('')
 const analysisResult = ref('')
@@ -152,55 +153,6 @@ const transcriptionLoading = ref(false)
 const mediaRecorder = ref(null)
 const audioChunks = ref([])
 const voiceError = ref('')
-
-const MAX_IMAGE_DIMENSION = 900
-const JPEG_QUALITY = 0.7
-
-const getScaledSize = (width, height) => {
-  const maxDim = Math.max(width || MAX_IMAGE_DIMENSION, height || MAX_IMAGE_DIMENSION)
-  if (maxDim <= MAX_IMAGE_DIMENSION) return { width: width || MAX_IMAGE_DIMENSION, height: height || MAX_IMAGE_DIMENSION }
-  const scale = MAX_IMAGE_DIMENSION / maxDim
-  return { width: Math.round((width || MAX_IMAGE_DIMENSION) * scale), height: Math.round((height || MAX_IMAGE_DIMENSION) * scale) }
-}
-
-const compressCanvasToBlob = (canvas) =>
-  new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return reject(new Error('Failed to create image blob'))
-        resolve(blob)
-      },
-      'image/jpeg',
-      JPEG_QUALITY
-    )
-  })
-
-const resizeImageFile = (file) =>
-  new Promise((resolve, reject) => {
-    const img = new Image()
-    const url = URL.createObjectURL(file)
-    img.onload = async () => {
-      try {
-        const { width, height } = getScaledSize(img.width, img.height)
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        const ctx = canvas.getContext('2d')
-        ctx.drawImage(img, 0, 0, width, height)
-        const blob = await compressCanvasToBlob(canvas)
-        resolve(new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }))
-      } catch (err) {
-        reject(err)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('Failed to load image'))
-    }
-    img.src = url
-  })
 
 const handleFocus = (text) => {
   const spoken = typeof text === 'string' ? text : (text?.target?.innerText || text?.target?.value)
@@ -226,12 +178,19 @@ const handleFontSizeChange = (size) => {
 }
 
 const startCamera = async () => {
+  if (cameraStarting.value || isStreaming.value || disposed) return
+  const request = ++cameraRequest
+  cameraStarting.value = true
   errorMessage.value = ''
   try {
     const mediaStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment' },
       audio: false
     })
+    if (request !== cameraRequest || disposed) {
+      mediaStream.getTracks().forEach((track) => track.stop())
+      return
+    }
     stream.value = mediaStream
     if (videoRef.value) {
       videoRef.value.srcObject = mediaStream
@@ -239,13 +198,19 @@ const startCamera = async () => {
     isStreaming.value = true
     statusMessage.value = '카메라가 켜졌어요. 화면을 비추고 캡처를 눌러보세요.'
   } catch (error) {
+    if (request !== cameraRequest) return
     console.error(error)
     errorMessage.value = '카메라 권한을 확인하고 다시 시도해주세요.'
     statusMessage.value = ''
+  } finally {
+    if (request === cameraRequest) cameraStarting.value = false
   }
 }
 
 const stopCamera = () => {
+  cameraRequest++
+  cameraStarting.value = false
+  if (videoRef.value) videoRef.value.srcObject = null
   if (stream.value) {
     stream.value.getTracks().forEach((track) => track.stop())
   }
@@ -256,61 +221,45 @@ const stopCamera = () => {
 
 const captureDisabled = computed(() => !isStreaming.value || analysisLoading.value)
 
-const capturePhoto = async () => {
-  if (!videoRef.value) return
-
+const capturePhoto = () => {
   const video = videoRef.value
-  const canvas = canvasRef.value
-  const { width, height } = getScaledSize(video.videoWidth || 720, video.videoHeight || 480)
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  ctx.drawImage(video, 0, 0, width, height)
-
-  const blob = await compressCanvasToBlob(canvas)
-  if (capturedImage.value) {
-    URL.revokeObjectURL(capturedImage.value)
-  }
-  capturedImage.value = URL.createObjectURL(blob)
-  const file = new File([blob], 'capture.jpg', { type: 'image/jpeg' })
-  await sendForAnalysis(file)
+  if (!video || captureDisabled.value) return
+  return analyzePhoto(() => prepareFrame(video, video.videoWidth, video.videoHeight))
 }
 
-const handleFileUpload = async (event) => {
-  const originalFile = event.target.files?.[0]
-  if (!originalFile) return
-  if (capturedImage.value) {
-    URL.revokeObjectURL(capturedImage.value)
-  }
-  const processedFile = await resizeImageFile(originalFile)
-  capturedImage.value = URL.createObjectURL(processedFile)
-  await sendForAnalysis(processedFile)
+const handleFileUpload = (event) => {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (file) return analyzePhoto(() => preparePhoto(file))
 }
 
-const sendForAnalysis = async (file) => {
+const analyzePhoto = async (prepare) => {
+  // 촬영과 파일 선택 모두 변환을 시작하기 전부터 중복 제출을 막는다.
+  if (analysisLoading.value || disposed) return
   analysisLoading.value = true
-  analysisResult.value = ''
-  chatAnswer.value = ''
   errorMessage.value = ''
-  statusMessage.value = '이미지 분석 중입니다...'
+  statusMessage.value = '사진을 준비하고 있어요.'
   try {
+    const file = await prepare()
+    if (disposed) return
+    const nextPreview = URL.createObjectURL(file)
+    if (capturedImage.value) URL.revokeObjectURL(capturedImage.value)
+    capturedImage.value = nextPreview
+    analysisResult.value = ''
+    chatAnswer.value = ''
+    travelName.value = ''
+    statusMessage.value = '이미지 분석 중입니다...'
     const formData = new FormData()
     formData.append('image', file)
     const { data } = await api.analyzeImage(formData)
+    if (disposed) return
     analysisResult.value = data?.result || '분석 결과를 가져오지 못했습니다.'
     travelName.value = data?.travel_name || ''
     statusMessage.value = '분석이 완료됐습니다. 궁금한 점을 물어보세요.'
-    if (analysisResult.value && isTTSEnabled.value) {
-      speak(analysisResult.value)
-    }
+    if (isTTSEnabled.value) speak(analysisResult.value)
   } catch (error) {
-    console.error(error)
-    const serverMessage =
-      error?.response?.data?.detail ||
-      error?.response?.data?.error ||
-      error.message
-    errorMessage.value = serverMessage || '이미지 분석 중 오류가 발생했습니다.'
-    analysisResult.value = errorMessage.value  // 결과 영역에도 바로 표시
+    errorMessage.value =
+      error?.response?.data?.error || error.message || '이미지 분석 중 오류가 발생했습니다.'
     statusMessage.value = ''
   } finally {
     analysisLoading.value = false
@@ -417,6 +366,7 @@ const sendAudioForTranscription = async (blob) => {
 }
 
 onBeforeUnmount(() => {
+  disposed = true
   stopCamera()
   if (capturedImage.value) {
     URL.revokeObjectURL(capturedImage.value)
@@ -774,7 +724,8 @@ onBeforeUnmount(() => {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
 }
 
-.primary-btn:disabled {
+.primary-btn:disabled,
+.ghost-btn[aria-disabled='true'] {
   opacity: 0.6;
   cursor: not-allowed;
   box-shadow: none;
