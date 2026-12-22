@@ -84,9 +84,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 
 const emit = defineEmits(['focus'])
 const router = useRouter()
+const authStore = useAuthStore()
 
 const isLoading = ref(true)
 const destinations = ref([])
@@ -105,8 +107,7 @@ const handleCardClick = (destination) => {
 
 // 북마크 핸들러
 const handleBookmark = async (destination) => {
-  const token = localStorage.getItem('access_token')
-  if (!token) {
+  if (!authStore.isLoggedIn) {
     alert('로그인 후 이용 가능합니다.')
     router.push('/login')
     return
