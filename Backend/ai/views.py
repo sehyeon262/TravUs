@@ -1,36 +1,23 @@
+import base64
+import mimetypes
+import os
+from collections.abc import Mapping
+from tempfile import NamedTemporaryFile
+
 from rest_framework.decorators import api_view, permission_classes, authentication_classes
 from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
-from django.conf import settings
-from openai import OpenAI
-import base64
-from tempfile import NamedTemporaryFile
-import os
-import mimetypes
+
 from .image_upload import ImageUploadError, validated_image
+from .provider import (
+    build_client, chat_response, failure, handle_ai_error, image_response, text_response,
+)
 
-GMS_BASE_URL = os.getenv('GMS_BASE_URL', 'https://gms.ssafy.io/gmsapi/api.openai.com/v1')
-GMS_KEY = os.getenv('GMS_KEY')
-OPENAI_KEY = os.getenv('OPENAI_API_KEY') or settings.OPENAI_API_KEY
-
-# Prefer SSAFY gateway if available; otherwise call OpenAI directly
-chat_client = OpenAI(api_key=GMS_KEY, base_url=GMS_BASE_URL) if GMS_KEY else OpenAI(api_key=OPENAI_KEY)
-audio_client = OpenAI(api_key=GMS_KEY, base_url=GMS_BASE_URL) if GMS_KEY else OpenAI(api_key=OPENAI_KEY)
+chat_client = build_client()
+audio_client = chat_client
 
 
-def handle_ai_error(exc, fallback_message):
-    """
-    Map common AI errors (e.g., quota) to clearer client responses.
-    """
-    status = getattr(exc, "status_code", None)
-    detail_text = str(exc)
-    if not status and hasattr(exc, "response") and hasattr(exc.response, "status_code"):
-        status = exc.response.status_code
-
-    if status == 429 or "insufficient_quota" in detail_text.lower() or "quota" in detail_text.lower():
-        return Response({"error": "AI quota exceeded. Please try again later.", "detail": detail_text}, status=429)
-
-    return Response({"error": fallback_message, "detail": detail_text}, status=503)
+def unavailable():
+    return failure(503, "AI_UNAVAILABLE", "AI service unavailable.")
 
 
 @api_view(['POST'])
@@ -40,8 +27,10 @@ def analyze_image(request):
     try:
         image_bytes, content_type = validated_image(request.FILES.get('image'))
     except ImageUploadError as exc:
-        return Response({"error": str(exc)}, status=exc.status_code)
+        return failure(exc.status_code, "AI_INVALID_INPUT", str(exc))
 
+    if chat_client is None:
+        return unavailable()
     image_base64 = base64.b64encode(image_bytes).decode("ascii")
     data_url = f"data:{content_type};base64,{image_base64}"
 
@@ -58,20 +47,24 @@ def analyze_image(request):
                 }
             ]
         )
-        return Response({"result": response.output_text})
     except Exception as e:
         return handle_ai_error(e, "Image analysis failed.")
+    return image_response(response)
 
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @authentication_classes([])
 def chat_ai(request):
-    question = request.data.get('question')
-    travel_name = request.data.get('travel_name', 'this place')
-
-    if not question:
-        return Response({"error": "question is required."}, status=400)
+    data = request.data if isinstance(request.data, Mapping) else {}
+    question = data.get('question')
+    travel_name = data.get('travel_name', 'this place')
+    if not isinstance(question, str) or not question.strip():
+        return failure(400, "AI_INVALID_INPUT", "question is required.")
+    if not isinstance(travel_name, str):
+        return failure(400, "AI_INVALID_INPUT", "travel_name must be a string.")
+    if chat_client is None:
+        return unavailable()
 
     try:
         completion = chat_client.chat.completions.create(
@@ -89,10 +82,9 @@ def chat_ai(request):
             temperature=0.7,
             max_tokens=400
         )
-        answer = completion.choices[0].message.content if completion.choices else ""
-        return Response({"answer": answer})
     except Exception as e:
         return handle_ai_error(e, "AI response failed.")
+    return chat_response("answer", completion)
 
 
 @api_view(['POST'])
@@ -100,13 +92,15 @@ def chat_ai(request):
 @authentication_classes([])
 def transcribe_audio(request):
     audio = request.FILES.get('audio')
-    if not audio:
-        return Response({"error": "audio is required."}, status=400)
+    if not audio or not audio.size:
+        return failure(400, "AI_INVALID_INPUT", "audio is required.")
 
     # Basic validation: allow common audio; be lenient for browser-recorded webm/opus
     content_type = audio.content_type or mimetypes.guess_type(audio.name)[0]
     if content_type and not content_type.startswith('audio/'):
-        return Response({"error": "Unsupported audio format."}, status=400)
+        return failure(400, "AI_INVALID_INPUT", "Unsupported audio format.")
+    if audio_client is None:
+        return unavailable()
 
     # Use file extension to help OpenAI detect format
     guessed_ext = mimetypes.guess_extension(content_type or '') or ''
@@ -122,14 +116,15 @@ def transcribe_audio(request):
             tmp.flush()
 
         with open(tmp_path, "rb") as f:
-            transcript = audio_client.audio.transcriptions.create(
-                model="whisper-1",
-                file=f,
-                language="ko"
-            )
-        return Response({"text": transcript.text})
-    except Exception as e:
-        return handle_ai_error(e, "Audio transcription failed.")
+            try:
+                transcript = audio_client.audio.transcriptions.create(
+                    model="whisper-1", file=f, language="ko"
+                )
+            except Exception as e:
+                return handle_ai_error(e, "Audio transcription failed.")
+        return text_response("text", getattr(transcript, "text", None))
+    except OSError:
+        return failure(500, "AI_INTERNAL_ERROR", "Audio processing failed.")
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
@@ -145,11 +140,16 @@ def generate_spot_description(request):
     """
     여행지 이름과 주소를 받아 AI로 4줄 정도의 설명을 생성합니다.
     """
-    spot_name = request.data.get('spot_name')
-    address = request.data.get('address', '')
+    data = request.data if isinstance(request.data, Mapping) else {}
+    spot_name = data.get('spot_name')
+    address = data.get('address', '')
 
-    if not spot_name:
-        return Response({"error": "spot_name is required."}, status=400)
+    if not isinstance(spot_name, str) or not spot_name.strip():
+        return failure(400, "AI_INVALID_INPUT", "spot_name is required.")
+    if not isinstance(address, str):
+        return failure(400, "AI_INVALID_INPUT", "address must be a string.")
+    if chat_client is None:
+        return unavailable()
 
     try:
         completion = chat_client.chat.completions.create(
@@ -167,7 +167,6 @@ def generate_spot_description(request):
             temperature=0.7,
             max_tokens=300
         )
-        description = completion.choices[0].message.content if completion.choices else ""
-        return Response({"description": description})
     except Exception as e:
         return handle_ai_error(e, "Description generation failed.")
+    return chat_response("description", completion)
