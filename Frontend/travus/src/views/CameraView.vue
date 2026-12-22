@@ -100,7 +100,7 @@
                 <span class="pill" v-if="isRecording">녹음 중</span>
                 <span class="pill muted" v-else-if="transcriptionLoading">음성 변환 중</span>
               </div>
-              <p v-if="voiceError" class="error-text">{{ voiceError }}</p>
+              <p v-if="voiceError" class="error-text" role="alert">{{ voiceError }}</p>
               <div class="chat-actions">
                 <button class="primary-btn" :disabled="chatLoading || !question.trim()" @click="askQuestion" @focus="handleFocus">
                   {{ chatLoading ? '응답 생성 중...' : '질문하기' }}
@@ -127,6 +127,7 @@ import NavigationBar from '@/components/common/NavigationBar.vue'
 import FooterSection from '@/components/common/FooterSection.vue'
 import { useTTS } from '@/composables/useTTS'
 import api from '@/services/api'
+import { aiErrorMessage, requireAiText } from '@/utils/aiResponse'
 import { prepareFrame, preparePhoto } from '@/utils/cameraImage'
 
 const { isTTSEnabled, speak, toggleTTS: ttsToggle } = useTTS()
@@ -240,7 +241,15 @@ const analyzePhoto = async (prepare) => {
   errorMessage.value = ''
   statusMessage.value = '사진을 준비하고 있어요.'
   try {
-    const file = await prepare()
+    let file
+    try {
+      file = await prepare()
+    } catch (error) {
+      // 브라우저에서 사진을 준비하는 단계의 안내만 그대로 표시한다.
+      errorMessage.value = error.message || '사진을 준비하지 못했어요.'
+      statusMessage.value = ''
+      return
+    }
     if (disposed) return
     const nextPreview = URL.createObjectURL(file)
     if (capturedImage.value) URL.revokeObjectURL(capturedImage.value)
@@ -253,13 +262,12 @@ const analyzePhoto = async (prepare) => {
     formData.append('image', file)
     const { data } = await api.analyzeImage(formData)
     if (disposed) return
-    analysisResult.value = data?.result || '분석 결과를 가져오지 못했습니다.'
-    travelName.value = data?.travel_name || ''
+    analysisResult.value = requireAiText(data?.result)
+    travelName.value = typeof data.travel_name === 'string' ? data.travel_name.trim() : ''
     statusMessage.value = '분석이 완료됐습니다. 궁금한 점을 물어보세요.'
     if (isTTSEnabled.value) speak(analysisResult.value)
   } catch (error) {
-    errorMessage.value =
-      error?.response?.data?.error || error.message || '이미지 분석 중 오류가 발생했습니다.'
+    errorMessage.value = aiErrorMessage(error)
     statusMessage.value = ''
   } finally {
     analysisLoading.value = false
@@ -267,7 +275,7 @@ const analyzePhoto = async (prepare) => {
 }
 
 const askQuestion = async () => {
-  if (!question.value.trim()) return
+  if (disposed || chatLoading.value || !question.value.trim()) return
   chatLoading.value = true
   chatAnswer.value = ''
   errorMessage.value = ''
@@ -277,15 +285,11 @@ const askQuestion = async () => {
       travel_name: travelName.value || '이 장소'
     }
     const { data } = await api.chatAI(payload)
-    chatAnswer.value = data?.answer || '답변을 가져오지 못했습니다.'
-    if (chatAnswer.value && isTTSEnabled.value) {
-      speak(chatAnswer.value)
-    }
+    if (disposed) return
+    chatAnswer.value = requireAiText(data?.answer)
+    if (isTTSEnabled.value) speak(chatAnswer.value)
   } catch (error) {
-    console.error(error)
-    const serverMessage =
-      error?.response?.data?.error || error?.response?.data?.detail || error.message
-    errorMessage.value = serverMessage || 'AI 답변을 불러오는 중 문제가 발생했습니다.'
+    errorMessage.value = aiErrorMessage(error)
   } finally {
     chatLoading.value = false
   }
@@ -315,7 +319,7 @@ const toggleRecording = async () => {
 
     recorder.onstop = async () => {
       micStream.getTracks().forEach((t) => t.stop())
-      if (!audioChunks.value.length) return
+      if (disposed || !audioChunks.value.length) return
       const blob = new Blob(audioChunks.value, { type: 'audio/webm' })
       await sendAudioForTranscription(blob)
     }
@@ -343,22 +347,13 @@ const sendAudioForTranscription = async (blob) => {
     const formData = new FormData()
     formData.append('audio', file)
     const { data } = await api.transcribeAudio(formData)
-    if (data?.text) {
-      question.value = data.text
-      statusMessage.value = '음성이 텍스트로 변환되었습니다.'
-      if (isTTSEnabled.value) speak('질문을 텍스트로 변환했습니다.')
-      // 변환된 질문을 자동으로 전송
-      await askQuestion()
-    } else {
-      voiceError.value = '음성을 변환하지 못했습니다.'
-    }
+    if (disposed) return
+    question.value = requireAiText(data?.text)
+    statusMessage.value = '음성이 텍스트로 변환되었습니다.'
+    if (isTTSEnabled.value) speak('질문을 텍스트로 변환했습니다.')
+    await askQuestion()
   } catch (error) {
-    console.error(error)
-    const serverMessage =
-      error?.response?.data?.detail ||
-      error?.response?.data?.error ||
-      error.message
-    voiceError.value = serverMessage || '음성 변환 중 문제가 발생했습니다.'
+    voiceError.value = aiErrorMessage(error)
   } finally {
     transcriptionLoading.value = false
     isRecording.value = false

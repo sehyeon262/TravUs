@@ -52,14 +52,6 @@ apiClient.interceptors.response.use(
   }
 )
 
-aiClient.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    console.error('AI API Error:', error)
-    return Promise.reject(error)
-  }
-)
-
 export default {
   // Travel spots (DB-backed)
   getTravelSpots(params = {}) {
