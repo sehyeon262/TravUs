@@ -58,11 +58,11 @@ def local_app():
     def fake_response(**payload):
         data_url = payload["input"][0]["content"][1]["image_url"]
         header, encoded = data_url.split(",", 1)
-        return SimpleNamespace(output_text={
+        return SimpleNamespace(output_text=json.dumps({
             "mime": header[5:].split(";")[0],
             "payload": len(base64.b64decode(encoded, validate=True)),
             "base64": len(encoded),
-        })
+        }))
 
     def dispatch(environ, start):
         route = environ["PATH_INFO"]
@@ -96,7 +96,7 @@ async (version) => {
   data.append('image', file)
   const encoded = performance.now()
   const response = await fetch('/ai/image/', {method:'POST',body:data})
-  const {result} = await response.json()
+  const result = JSON.parse((await response.json()).result)
   const done = performance.now()
   if (!response.ok || result.payload !== file.size || result.mime !== file.type) {
     throw Error('Unexpected upload response: ' + response.status)
