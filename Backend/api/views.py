@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from django.db import models
 from django.conf import settings
 from rest_framework import viewsets, status, generics, permissions
@@ -17,6 +19,7 @@ from .services.ai_description_generator import AIDescriptionGenerator
 from django.contrib.auth import get_user_model
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
 from .serializers import SignupSerializer, LoginSerializer
 
 
@@ -1245,17 +1248,20 @@ class LogoutView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
-        refresh_token = request.data.get('refresh')
-        if not refresh_token:
+        refresh_token = request.data.get('refresh') if isinstance(request.data, Mapping) else None
+        if not isinstance(refresh_token, str) or not refresh_token.strip():
             return Response({'detail': 'refresh 토큰이 필요합니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             token = RefreshToken(refresh_token)
+            owner = token.get(jwt_settings.USER_ID_CLAIM)
+            if str(owner) != str(getattr(request.user, jwt_settings.USER_ID_FIELD)):
+                return Response({'detail': '현재 계정의 토큰이 아닙니다.'}, status=status.HTTP_403_FORBIDDEN)
             token.blacklist()
         except TokenError:
             return Response({'detail': '유효하지 않은 토큰입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response({'detail': '로그아웃되었습니다.'}, status=status.HTTP_205_RESET_CONTENT)
+        return Response(status=status.HTTP_205_RESET_CONTENT)
 
 class MeView(generics.RetrieveAPIView):
     permission_classes = [permissions.IsAuthenticated]

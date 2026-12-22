@@ -93,6 +93,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useTTS } from '@/composables/useTTS'
 import { alert, confirm } from '@/utils/alert'
+import api from '@/services/api'
 
 const emit = defineEmits(['font-size-change', 'focus'])
 
@@ -102,10 +103,7 @@ const authStore = useAuthStore()
 const { isTTSEnabled, toggleTTS } = useTTS()
 
 // 로그인 상태 확인
-const isLoggedIn = computed(() => {
-  const token = localStorage.getItem('access_token')
-  return !!(authStore.isLoggedIn && token)
-})
+const isLoggedIn = computed(() => authStore.isLoggedIn)
 
 // 상단바 글씨색 검정색으로 바뀜!
 const isAuthPage = computed(() => ['login', 'signup', 'mypage', 'mypage-info', 'mypage-comments'].includes(route.name))
@@ -177,9 +175,12 @@ const goMyPage = () => {
 const handleLogout = async () => {
   const result = await confirm('로그아웃 하시겠습니까?')
   if (result) {
-    authStore.logout()
-    await alert('로그아웃 되었습니다.')
-    router.push('/')
+    const revoked = await api.logout()
+    if (authStore.isLoggedIn) return
+    await alert(revoked
+      ? '로그아웃 되었습니다.'
+      : '이 브라우저에서 로그아웃했습니다. 서버의 토큰 해제는 확인하지 못했습니다.')
+    if (!authStore.isLoggedIn) router.push('/')
   }
 }
 

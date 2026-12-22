@@ -1,4 +1,7 @@
 from django.urls import path, include
+from django.views.decorators.cache import never_cache
+from rest_framework_simplejwt.views import TokenRefreshView
+from .serializers import SessionRefreshSerializer
 from .views import analyze_image, chat_ai
 from rest_framework.routers import DefaultRouter
 from .views import (
@@ -20,7 +23,10 @@ urlpatterns = [
     path('', include(router.urls)),
     path('auth/check-username/', CheckUsernameView.as_view(), name='check-username'),
     path('auth/signup/', SignupView.as_view()),
-    path('auth/login/', LoginView.as_view()),
+    path('auth/login/', never_cache(LoginView.as_view())),
+    path('auth/refresh/', never_cache(TokenRefreshView.as_view(
+        serializer_class=SessionRefreshSerializer
+    )), name='session-refresh'),
     path('auth/logout/', LogoutView.as_view()),
     path('auth/me/', MeView.as_view()),
 

@@ -171,7 +171,6 @@ const handlePasswordReset = async () => {
       closePasswordResetModal()
     }, 5000)
   } catch (error) {
-    console.error('비밀번호 재설정 실패:', error)
     resetSuccess.value = false
     resetMessage.value = error.response?.data?.error ||
                         error.response?.data?.detail ||
@@ -205,20 +204,11 @@ const handleSubmit = async () => {
       password: form.password
     })
 
-    // JWT 토큰 저장
-    const { access, refresh, user } = response.data
-    localStorage.setItem('access_token', access)
-    localStorage.setItem('refresh_token', refresh)
-
-    // auth store 업데이트 (로컬 상태 동기화)
-    authStore.currentUser = user
-    authStore.isLoggedIn = true
+    authStore.startSession(response.data, form.keep)
 
     speak('로그인 성공')
     router.push('/')
   } catch (error) {
-    console.error('로그인 실패:', error)
-
     const message = error.response?.data?.error ||
                    error.response?.data?.detail ||
                    '로그인에 실패했습니다. 아이디와 비밀번호를 확인해주세요.'

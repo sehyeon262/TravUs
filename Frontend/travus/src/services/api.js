@@ -1,4 +1,5 @@
 ﻿import axios from 'axios'
+import { bindSession, logoutSession } from './session.js'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api'
 const API_ROOT_URL = API_BASE_URL.replace(/\/api\/?$/, '')
@@ -12,17 +13,7 @@ const apiClient = axios.create({
   }
 })
 
-// Attach JWT token when available
-apiClient.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('access_token')
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-  },
-  (error) => Promise.reject(error)
-)
+const authClient = axios.create({ baseURL: API_BASE_URL, timeout: 10000 })
 
 const aiClient = axios.create({
   baseURL: AI_BASE_URL,
@@ -32,25 +23,7 @@ const aiClient = axios.create({
   }
 })
 
-apiClient.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    console.error('API Error:', error)
-
-    // 401 에러(인증 실패) 시 토큰 정리
-    if (error.response?.status === 401) {
-      console.warn('⚠️ 인증 토큰이 만료되었거나 유효하지 않습니다.')
-
-      // localStorage 정리
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('refresh_token')
-      localStorage.removeItem('travus-auth')
-      sessionStorage.removeItem('travus-auth')
-    }
-
-    return Promise.reject(error)
-  }
-)
+bindSession(apiClient, authClient)
 
 aiClient.interceptors.response.use(
   (response) => response,
@@ -336,6 +309,10 @@ export default {
 
   deleteCourseComment(commentId) {
     return apiClient.delete(`/comments/${commentId}/`)
+  },
+
+  logout() {
+    return logoutSession(authClient)
   },
 
   getCurrentUser() {

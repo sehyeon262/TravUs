@@ -394,11 +394,8 @@ const filteredBookmarks = computed(() => {
 
 // 로그인 확인
 onMounted(async () => {
-  // 토큰이 없거나 로그인 상태가 아니면 로그인 페이지로
-  const token = localStorage.getItem('access_token')
-  if (!authStore.isLoggedIn || !token) {
+  if (!authStore.isLoggedIn) {
     await alert('로그인이 필요한 서비스입니다.')
-    authStore.logout() // 상태 정리
     router.push('/login')
     return
   }
@@ -497,13 +494,6 @@ const loadUserData = async () => {
   } catch (error) {
     console.error('데이터 로드 실패:', error)
     console.error('에러 상세:', error.response?.data)
-
-    // 401 에러(인증 실패) 시 로그아웃 처리
-    if (error.response?.status === 401) {
-      await alert('로그인이 만료되었습니다. 다시 로그인해주세요.')
-      authStore.logout()
-      router.push('/login')
-    }
   }
 }
 

@@ -393,7 +393,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import NavigationBar from '@/components/common/NavigationBar.vue'
@@ -428,7 +428,7 @@ const editContent = ref('')
 const showGuidelinesModal = ref(false)
 const aiSummary = ref('')
 const aiSummaryLoading = ref(false)
-const isLoggedIn = ref(false)
+const isLoggedIn = computed(() => authStore.isLoggedIn)
 
 // AI 설명 생성 관련
 const aiDescriptionLoading = ref(false)
@@ -975,7 +975,7 @@ const deleteReview = async (reviewId) => {
 // 댓글 삭제 권한 확인
 const canDeleteReview = (review) => {
   // 로그인 안 했으면 false
-  if (!isLoggedIn.value || !authStore.isLoggedIn) return false
+  if (!isLoggedIn.value) return false
 
   const currentUser = authStore.currentUser
   if (!currentUser) return false
@@ -1009,24 +1009,12 @@ const formatReviewDate = (dateString) => {
 
 // 로그인 상태 체크
 const checkLoginStatus = async () => {
+  if (!isLoggedIn.value) return
   try {
-    const token = localStorage.getItem('access_token')
-
-    if (token) {
-      const response = await api.getCurrentUser()
-
-      // authStore에 사용자 정보 저장
-      authStore.setUser(response.data)
-      authStore.setToken(token)
-
-      isLoggedIn.value = true
-    } else {
-      isLoggedIn.value = false
-    }
-  } catch (error) {
-    console.error('❌ 로그인 상태 확인 실패:', error)
-    isLoggedIn.value = false
-    authStore.logout()
+    const response = await api.getCurrentUser()
+    authStore.setUser(response.data)
+  } catch {
+    // 일시적인 통신 오류에서는 세션을 유지한다. 인증 만료는 공통 처리한다.
   }
 }
 

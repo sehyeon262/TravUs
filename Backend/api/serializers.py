@@ -1,5 +1,8 @@
 from .accessibility import ACCESSIBILITY_FIELDS, EXTRA_TEXT_FIELDS, facility_details
 from rest_framework import serializers
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 from .models import (
     TravelSpotCategory, TravelSpot, AccessibilityInfo,
     Bookmark, Course, CourseSpot, Review, CourseComment, CourseLike
@@ -179,6 +182,17 @@ class LoginSerializer(serializers.Serializer):
             raise serializers.ValidationError("아이디 또는 비밀번호가 올바르지 않습니다.")
         data["user"] = user
         return data
+
+
+class ActiveUserRefreshToken(RefreshToken):
+    def verify(self):
+        # SimpleJWT 5.3.1 validates the token but does not load its owner on refresh.
+        super().verify()
+        JWTAuthentication().get_user(self)
+
+
+class SessionRefreshSerializer(TokenRefreshSerializer):
+    token_class = ActiveUserRefreshToken
 
 
 class CourseCommentSerializer(serializers.ModelSerializer):

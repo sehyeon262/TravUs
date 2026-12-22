@@ -306,8 +306,7 @@ const checkUsername = async () => {
         usernameAvailable.value = false
         usernameError.value = '이미 사용중인 아이디입니다'
       }
-    } catch (error) {
-      console.error('아이디 중복 체크 실패:', error)
+      } catch {
       // 중복 체크 실패 시 무시 (서버 에러)
       usernameError.value = ''
     } finally {
@@ -405,14 +404,7 @@ const handleSubmit = async () => {
 
     // 회원가입 성공 시 자동 로그인 처리
     if (response.data && response.data.tokens && response.data.user) {
-      // 토큰 저장
-      localStorage.setItem('access_token', response.data.tokens.access)
-      localStorage.setItem('refresh_token', response.data.tokens.refresh)
-
-
-      // 사용자 정보를 store에 저장
-      authStore.setUser(response.data.user)
-      authStore.setToken(response.data.tokens.access)
+      authStore.startSession({ ...response.data.tokens, user: response.data.user })
 
 
       speak('회원가입이 완료되었습니다. 자동으로 로그인됩니다.')
@@ -422,14 +414,10 @@ const handleSubmit = async () => {
         router.push('/')
       }, 500)
     } else {
-      console.error('응답 데이터 형식 오류:', response.data)
       speak('회원가입이 완료되었습니다')
       router.push('/login')
     }
   } catch (error) {
-    console.error('회원가입 실패:', error)
-    console.error('에러 응답:', error.response?.data)
-
     const message = error.response?.data?.error ||
                    error.response?.data?.username?.[0] ||
                    error.response?.data?.detail ||
