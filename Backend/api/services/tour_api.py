@@ -184,12 +184,7 @@ class TourAPIService:
 
         # 404가 아니고 정상 응답이면 바로 반환
         if result and result.get('status_code') != 404 and 'response' in result:
-            logger.info(f"✅ Success with base_url: {self.base_url}")
-            items = result.get('response', {}).get('body', {}).get('items', {}).get('item', [])
-            if isinstance(items, dict):
-                logger.info(f"API returned title: {items.get('title', 'NO TITLE')}, contentid: {items.get('contentid', 'NO ID')}")
-            elif isinstance(items, list) and len(items) > 0:
-                logger.info(f"API returned title: {items[0].get('title', 'NO TITLE')}, contentid: {items[0].get('contentid', 'NO ID')}")
+            # The command validates items, including the empty-string no-results form.
             return result
 
         # 404인 경우, 다른 서비스 URL들로 fallback 시도
@@ -206,19 +201,13 @@ class TourAPIService:
                 original_url = self.base_url
                 self.base_url = fallback_url
 
-                fallback_result = self._make_request('detailCommon2', params)
-
-                # base_url 복원
-                self.base_url = original_url
+                try:
+                    fallback_result = self._make_request('detailCommon2', params)
+                finally:
+                    self.base_url = original_url
 
                 # 성공하면 반환
                 if fallback_result and fallback_result.get('status_code') != 404 and 'response' in fallback_result:
-                    logger.info(f"✅ Success with fallback URL: {fallback_url}")
-                    items = fallback_result.get('response', {}).get('body', {}).get('items', {}).get('item', [])
-                    if isinstance(items, dict):
-                        logger.info(f"API returned title: {items.get('title', 'NO TITLE')}")
-                    elif isinstance(items, list) and len(items) > 0:
-                        logger.info(f"API returned title: {items[0].get('title', 'NO TITLE')}")
                     return fallback_result
 
             # 모든 fallback URL 실패
